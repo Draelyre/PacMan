@@ -64,9 +64,9 @@ function randomColor(choices: string[]) {
 // 0% up to a "mid" value by its own mid stage, then keeps climbing by a fixed
 // step each stage until its end stage, then holds flat.
 const BASE_GHOST_MOVE_INTERVAL_MS = 350;
-const GHOST_SPEED_STEP_MS = 60;
+const GHOST_SPEED_STEP_MS = 65;
 const SPEED_RAMP_END_STAGE = 3;
-const MIN_GHOST_MOVE_INTERVAL_MS = 110;
+const MIN_GHOST_MOVE_INTERVAL_MS = 120;
 
 // The ghost's speed curve never drops below this floor — so the player
 // throttles their own move rate to it below, guaranteeing the ghost is never
@@ -80,9 +80,9 @@ function ghostIntervalForStage(stage: number) {
 }
 
 const SEEK_MID_STAGE = 3;
-const SEEK_MID_CHANCE = 0.4;
+const SEEK_MID_CHANCE = 0.5;
 const SEEK_STEP = 0.1;
-const SEEK_END_STAGE = 7;
+const SEEK_END_STAGE = 6;
 
 function seekChanceForStage(stage: number) {
   if (stage <= 1) return 0;
