@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { supabase, type LeaderboardEntry } from "@/lib/supabaseClient";
 
 // '#' = wall, '.' = open path. Every row must be the same length.
 const MAZE = [
@@ -99,6 +100,72 @@ function createInitialState(): GameState {
 export default function PacManGame() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<GameState>(createInitialState);
+  const gameStartRef = useRef<number | null>(null);
+  const [finalTimeSeconds, setFinalTimeSeconds] = useState<number | null>(null);
+  const [playerName, setPlayerName] = useState("");
+  const [submitStatus, setSubmitStatus] = useState<
+    "idle" | "submitting" | "submitted" | "error"
+  >("idle");
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+
+  const loadLeaderboard = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("leaderboard")
+      .select("*")
+      .order("score", { ascending: false })
+      .order("time_seconds", { ascending: true })
+      .limit(10);
+    if (!error && data) setLeaderboard(data as LeaderboardEntry[]);
+  }, []);
+
+  useEffect(() => {
+    gameStartRef.current = Date.now();
+  }, []);
+
+  useEffect(() => {
+    if (state.gameOver && finalTimeSeconds === null) {
+      const startedAt = gameStartRef.current ?? Date.now();
+      setFinalTimeSeconds(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+      void loadLeaderboard();
+    }
+  }, [state.gameOver, finalTimeSeconds, loadLeaderboard]);
+
+  const resetGame = useCallback(() => {
+    gameStartRef.current = Date.now();
+    setFinalTimeSeconds(null);
+    setPlayerName("");
+    setSubmitStatus("idle");
+    setSubmitError(null);
+    setState(createInitialState());
+  }, []);
+
+  const handleSubmitScore = useCallback(
+    async (event: React.FormEvent) => {
+      event.preventDefault();
+      const trimmedName = playerName.trim();
+      if (!trimmedName || finalTimeSeconds === null) return;
+
+      setSubmitStatus("submitting");
+      setSubmitError(null);
+
+      const { error } = await supabase.from("leaderboard").insert({
+        name: trimmedName.slice(0, 20),
+        score: state.score,
+        time_seconds: finalTimeSeconds,
+      });
+
+      if (error) {
+        setSubmitStatus("error");
+        setSubmitError(error.message);
+        return;
+      }
+
+      setSubmitStatus("submitted");
+      await loadLeaderboard();
+    },
+    [playerName, finalTimeSeconds, state.score, loadLeaderboard],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -237,9 +304,73 @@ export default function PacManGame() {
             <p className="text-xl text-white" data-testid="final-score">
               Final Score: {state.score}
             </p>
+            {finalTimeSeconds !== null && (
+              <p className="text-sm text-zinc-300" data-testid="final-time">
+                Time: {finalTimeSeconds}s
+              </p>
+            )}
+
+            {submitStatus === "submitted" ? (
+              <p className="text-sm font-semibold text-green-400" data-testid="submit-success">
+                Score submitted!
+              </p>
+            ) : (
+              <form
+                onSubmit={handleSubmitScore}
+                className="flex flex-col items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={playerName}
+                  onChange={(event) => setPlayerName(event.target.value)}
+                  maxLength={20}
+                  placeholder="Enter your name"
+                  disabled={submitStatus === "submitting"}
+                  className="rounded-md px-3 py-1 text-center text-black disabled:opacity-60"
+                  data-testid="name-input"
+                />
+                <button
+                  type="submit"
+                  disabled={submitStatus === "submitting" || !playerName.trim()}
+                  className="rounded-full bg-green-400 px-6 py-2 font-semibold text-black transition-colors hover:bg-green-300 disabled:cursor-not-allowed disabled:opacity-50"
+                  data-testid="submit-score"
+                >
+                  {submitStatus === "submitting" ? "Submitting..." : "Submit Score"}
+                </button>
+                {submitStatus === "error" && (
+                  <p className="text-sm text-red-400" data-testid="submit-error">
+                    {submitError}
+                  </p>
+                )}
+              </form>
+            )}
+
+            {leaderboard.length > 0 && (
+              <div
+                className="w-full max-w-[260px] rounded-md bg-black/40 p-3 text-left text-sm text-zinc-200"
+                data-testid="leaderboard"
+              >
+                <p className="mb-1 text-center font-semibold text-yellow-300">
+                  Leaderboard
+                </p>
+                <ol className="space-y-0.5">
+                  {leaderboard.map((entry, index) => (
+                    <li key={entry.id} className="flex justify-between gap-2">
+                      <span className="truncate">
+                        {index + 1}. {entry.name}
+                      </span>
+                      <span className="shrink-0 text-zinc-400">
+                        {entry.score} pts · {entry.time_seconds}s
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={() => setState(createInitialState())}
+              onClick={resetGame}
               className="rounded-full bg-yellow-400 px-6 py-2 font-semibold text-black transition-colors hover:bg-yellow-300"
               data-testid="play-again"
             >
