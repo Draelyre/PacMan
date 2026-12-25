@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 // '#' = wall, '.' = open path. Every row must be the same length.
 const MAZE = [
@@ -27,9 +27,36 @@ function isOpen(row: number, col: number) {
   return MAZE[row]?.[col] !== undefined && MAZE[row][col] !== "#";
 }
 
+function dotKey(row: number, col: number) {
+  return `${row}-${col}`;
+}
+
+function buildInitialDots() {
+  const dots = new Set<string>();
+  for (let row = 0; row < ROWS; row++) {
+    for (let col = 0; col < COLS; col++) {
+      if (!isOpen(row, col)) continue;
+      if (row === START_POSITION.row && col === START_POSITION.col) continue;
+      dots.add(dotKey(row, col));
+    }
+  }
+  return dots;
+}
+
+type GameState = {
+  player: { row: number; col: number };
+  dots: Set<string>;
+  score: number;
+};
+
 export default function PacManGame() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [player, setPlayer] = useState(START_POSITION);
+  const initialDots = useMemo(() => buildInitialDots(), []);
+  const [state, setState] = useState<GameState>({
+    player: START_POSITION,
+    dots: initialDots,
+    score: 0,
+  });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -49,36 +76,52 @@ export default function PacManGame() {
       }
     }
 
+    ctx.fillStyle = "#fef08a";
+    state.dots.forEach((key) => {
+      const [row, col] = key.split("-").map(Number);
+      ctx.beginPath();
+      ctx.arc(col * CELL + CELL / 2, row * CELL + CELL / 2, 4, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
     ctx.fillStyle = "#facc15";
     ctx.beginPath();
     ctx.arc(
-      player.col * CELL + CELL / 2,
-      player.row * CELL + CELL / 2,
+      state.player.col * CELL + CELL / 2,
+      state.player.row * CELL + CELL / 2,
       CELL / 2 - 4,
       0,
       Math.PI * 2,
     );
     ctx.fill();
-  }, [player]);
+  }, [state]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent) => {
-    let { row, col } = START_POSITION;
-    setPlayer((current) => {
-      row = current.row;
-      col = current.col;
+    setState((prev) => {
+      let { row, col } = prev.player;
 
       if (event.key === "ArrowUp") row -= 1;
       else if (event.key === "ArrowDown") row += 1;
       else if (event.key === "ArrowLeft") col -= 1;
       else if (event.key === "ArrowRight") col += 1;
-      else return current;
+      else return prev;
 
       event.preventDefault();
 
-      if (isOpen(row, col)) {
-        return { row, col };
+      if (!isOpen(row, col)) return prev;
+
+      const key = dotKey(row, col);
+      if (prev.dots.has(key)) {
+        const nextDots = new Set(prev.dots);
+        nextDots.delete(key);
+        return {
+          player: { row, col },
+          dots: nextDots,
+          score: prev.score + 1,
+        };
       }
-      return current;
+
+      return { ...prev, player: { row, col } };
     });
   }, []);
 
@@ -91,6 +134,9 @@ export default function PacManGame() {
     <div className="flex flex-col items-center gap-4">
       <h1 className="text-3xl font-bold text-yellow-400">Mefew&apos;s Pac-Man</h1>
       <p className="text-sm text-zinc-400">Use the arrow keys to move</p>
+      <p className="text-xl font-semibold text-white" data-testid="score">
+        Score: {state.score}
+      </p>
       <canvas
         ref={canvasRef}
         width={COLS * CELL}
