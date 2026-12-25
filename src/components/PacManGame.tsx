@@ -28,38 +28,40 @@ const GHOST_START = { row: 9, col: 9 };
 // Cycles by stage so each new stage reads as visually new.
 const GHOST_COLORS = ["#ef4444", "#f97316", "#a855f7", "#22c55e", "#38bdf8"];
 
-// Difficulty is two separate, non-overlapping levers so they never ramp at
-// the same time: ghost SPEED does all of its ramping first (stages 1-3) and
-// then freezes, and ghost SEEKING only starts once speed is done (stage 3+),
-// climbing with no hard cap from there. Both still use exponential decay
-// toward a practical floor/ceiling, so each lever's climb is steep at first
-// and keeps inching up forever after, just more slowly each time.
-const BASE_GHOST_MOVE_INTERVAL_MS = 400;
-const MIN_GHOST_MOVE_INTERVAL_MS = 120;
-const SPEED_DECAY_RATE = 0.55;
+// Difficulty ramps on two piecewise-linear levers, tuned via the Difficulty
+// Tuner artifact: ghost SPEED decreases by a fixed step each stage until it
+// hits its ramp-end stage, then holds flat; ghost SEEKING ramps linearly from
+// 0% up to a "mid" value by its own mid stage, then keeps climbing by a fixed
+// step each stage until its end stage, then holds flat.
+const BASE_GHOST_MOVE_INTERVAL_MS = 350;
+const GHOST_SPEED_STEP_MS = 60;
 const SPEED_RAMP_END_STAGE = 3;
+const MIN_GHOST_MOVE_INTERVAL_MS = 110;
 
-// The ghost's speed curve asymptotically approaches, but never reaches or
-// crosses, this same floor — so the player throttles their own move rate to
-// it below, guaranteeing the ghost is never strictly faster than the player.
+// The ghost's speed curve never drops below this floor — so the player
+// throttles their own move rate to it below, guaranteeing the ghost is never
+// strictly faster than the player.
 const PLAYER_MOVE_INTERVAL_MS = MIN_GHOST_MOVE_INTERVAL_MS;
 
 function ghostIntervalForStage(stage: number) {
   const rampStage = Math.min(stage, SPEED_RAMP_END_STAGE);
-  const factor = Math.pow(SPEED_DECAY_RATE, rampStage - 1);
-  return Math.round(
-    MIN_GHOST_MOVE_INTERVAL_MS + (BASE_GHOST_MOVE_INTERVAL_MS - MIN_GHOST_MOVE_INTERVAL_MS) * factor,
-  );
+  const raw = BASE_GHOST_MOVE_INTERVAL_MS - GHOST_SPEED_STEP_MS * (rampStage - 1);
+  return Math.max(MIN_GHOST_MOVE_INTERVAL_MS, raw);
 }
 
-const MAX_SEEK_CHANCE = 0.85;
-const SEEK_DECAY_RATE = 0.75;
-const SEEK_START_STAGE = SPEED_RAMP_END_STAGE;
+const SEEK_MID_STAGE = 3;
+const SEEK_MID_CHANCE = 0.4;
+const SEEK_STEP = 0.1;
+const SEEK_END_STAGE = 7;
 
 function seekChanceForStage(stage: number) {
-  if (stage < SEEK_START_STAGE) return 0;
-  const factor = Math.pow(SEEK_DECAY_RATE, stage - SEEK_START_STAGE);
-  return MAX_SEEK_CHANCE * (1 - factor);
+  if (stage <= 1) return 0;
+  if (stage <= SEEK_MID_STAGE) {
+    const t = (stage - 1) / (SEEK_MID_STAGE - 1);
+    return SEEK_MID_CHANCE * t;
+  }
+  const stepsAfterMid = Math.min(stage, SEEK_END_STAGE) - SEEK_MID_STAGE;
+  return Math.min(1, SEEK_MID_CHANCE + SEEK_STEP * stepsAfterMid);
 }
 
 type Dir = "up" | "down" | "left" | "right";
