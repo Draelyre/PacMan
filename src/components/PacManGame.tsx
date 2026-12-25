@@ -25,8 +25,38 @@ const CELL = 40;
 const START_POSITION = { row: 1, col: 1 };
 const GHOST_START = { row: 9, col: 9 };
 
-// Cycles by stage so each new stage reads as visually new.
-const GHOST_COLORS = ["#ef4444", "#f97316", "#a855f7", "#22c55e", "#38bdf8"];
+// Stage 1 always uses these fixed colors. Every later stage picks a random
+// (not sequential) color from the pools below, re-rolled each time a new
+// stage starts, so consecutive stages can repeat or skip around.
+const WALL_COLOR_STAGE_1 = "#4c6ef5";
+const WALL_COLOR_CHOICES = [
+  "#14b8a6",
+  "#f59e0b",
+  "#ec4899",
+  "#8b5cf6",
+  "#84cc16",
+  "#e11d48",
+  "#06b6d4",
+  "#d946ef",
+  "#ea580c",
+];
+
+const GHOST_COLOR_STAGE_1 = "#ef4444";
+const GHOST_COLOR_CHOICES = [
+  "#f97316",
+  "#a855f7",
+  "#22c55e",
+  "#38bdf8",
+  "#fb7185",
+  "#be185d",
+  "#10b981",
+  "#60a5fa",
+  "#c026d3",
+];
+
+function randomColor(choices: string[]) {
+  return choices[Math.floor(Math.random() * choices.length)];
+}
 
 // Difficulty ramps on two piecewise-linear levers, tuned via the Difficulty
 // Tuner artifact: ghost SPEED decreases by a fixed step each stage until it
@@ -172,6 +202,8 @@ type GameState = {
   stage: number;
   ghost: { row: number; col: number; dir: Dir | null };
   gameOver: boolean;
+  wallColor: string;
+  ghostColor: string;
 };
 
 function createInitialState(): GameState {
@@ -182,6 +214,8 @@ function createInitialState(): GameState {
     stage: 1,
     ghost: { ...GHOST_START, dir: null },
     gameOver: false,
+    wallColor: WALL_COLOR_STAGE_1,
+    ghostColor: GHOST_COLOR_STAGE_1,
   };
 }
 
@@ -282,7 +316,7 @@ export default function PacManGame() {
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, COLS * CELL, ROWS * CELL);
 
-    ctx.fillStyle = "#4c6ef5";
+    ctx.fillStyle = state.wallColor;
     for (let row = 0; row < ROWS; row++) {
       for (let col = 0; col < COLS; col++) {
         if (MAZE[row][col] === "#") {
@@ -307,11 +341,11 @@ export default function PacManGame() {
       ctx.fill();
     });
 
-    // Ghost: body color cycles each stage so a new stage visibly looks new;
+    // Ghost: body color is randomized each new stage so it visibly looks new;
     // white eyes stay constant so it always reads as the same character.
     const gx = state.ghost.col * CELL + CELL / 2;
     const gy = state.ghost.row * CELL + CELL / 2;
-    ctx.fillStyle = GHOST_COLORS[(state.stage - 1) % GHOST_COLORS.length];
+    ctx.fillStyle = state.ghostColor;
     ctx.beginPath();
     ctx.arc(gx, gy, CELL / 2 - 4, 0, Math.PI * 2);
     ctx.fill();
@@ -371,6 +405,8 @@ export default function PacManGame() {
           stage: prev.stage + 1,
           ghost: { ...GHOST_START, dir: null },
           gameOver: false,
+          wallColor: randomColor(WALL_COLOR_CHOICES),
+          ghostColor: randomColor(GHOST_COLOR_CHOICES),
         };
       }
 
