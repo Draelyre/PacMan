@@ -235,19 +235,13 @@ export default function PacManGame() {
     ctx.fill();
   }, [state]);
 
-  const handleKeyDown = useCallback((event: KeyboardEvent) => {
-    const key = event.key;
-    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(key)) return;
-    event.preventDefault();
-
+  const movePlayer = useCallback((dir: Dir) => {
     setState((prev) => {
       if (prev.gameOver) return prev;
 
-      let { row, col } = prev.player;
-      if (key === "ArrowUp") row -= 1;
-      else if (key === "ArrowDown") row += 1;
-      else if (key === "ArrowLeft") col -= 1;
-      else col += 1;
+      const { dr, dc } = DIR_DELTA[dir];
+      const row = prev.player.row + dr;
+      const col = prev.player.col + dc;
 
       if (!isOpen(row, col)) return prev;
 
@@ -272,10 +266,33 @@ export default function PacManGame() {
     });
   }, []);
 
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent) => {
+      const keyToDir: Record<string, Dir> = {
+        ArrowUp: "up",
+        ArrowDown: "down",
+        ArrowLeft: "left",
+        ArrowRight: "right",
+      };
+      const dir = keyToDir[event.key];
+      if (!dir) return;
+      event.preventDefault();
+      movePlayer(dir);
+    },
+    [movePlayer],
+  );
+
   useEffect(() => {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
+
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
+  useEffect(() => {
+    queueMicrotask(() => {
+      setIsTouchDevice(navigator.maxTouchPoints > 0);
+    });
+  }, []);
 
   useEffect(() => {
     if (state.gameOver) return;
@@ -299,13 +316,17 @@ export default function PacManGame() {
   }, [state.gameOver]);
 
   return (
-    <div className="flex flex-col items-center gap-4">
-      <h1 className="text-3xl font-bold text-yellow-400">Mefew&apos;s Pac-Man</h1>
-      <p className="text-sm text-zinc-400">Use the arrow keys to move</p>
-      <p className="text-xl font-semibold text-white" data-testid="score">
+    <div className="flex flex-col items-center gap-2 sm:gap-4">
+      <h1 className="text-2xl font-bold text-yellow-400 sm:text-3xl">
+        Mefew&apos;s Pac-Man
+      </h1>
+      <p className="text-sm text-zinc-400">
+        {isTouchDevice ? "Use the D-pad below to move" : "Use the arrow keys to move"}
+      </p>
+      <p className="text-lg font-semibold text-white sm:text-xl" data-testid="score">
         Score: {state.score}
       </p>
-      <div className="relative w-full max-w-[440px]">
+      <div className="relative w-full max-w-[300px] sm:max-w-[440px]">
         <canvas
           ref={canvasRef}
           width={COLS * CELL}
@@ -374,8 +395,57 @@ export default function PacManGame() {
         )}
       </div>
 
+      {isTouchDevice && (
+        <div
+          className="sm:hidden grid grid-cols-3 grid-rows-3 gap-1.5"
+          style={{ width: 186, height: 186 }}
+          data-testid="dpad"
+        >
+          <button
+            type="button"
+            onClick={() => movePlayer("up")}
+            className="col-start-2 row-start-1 flex items-center justify-center rounded-lg bg-zinc-800 text-2xl text-yellow-400 active:bg-yellow-400 active:text-black"
+            style={{ touchAction: "manipulation", WebkitTouchCallout: "none", userSelect: "none" }}
+            aria-label="Move up"
+            data-testid="dpad-up"
+          >
+            ▲
+          </button>
+          <button
+            type="button"
+            onClick={() => movePlayer("left")}
+            className="col-start-1 row-start-2 flex items-center justify-center rounded-lg bg-zinc-800 text-2xl text-yellow-400 active:bg-yellow-400 active:text-black"
+            style={{ touchAction: "manipulation", WebkitTouchCallout: "none", userSelect: "none" }}
+            aria-label="Move left"
+            data-testid="dpad-left"
+          >
+            ◀
+          </button>
+          <button
+            type="button"
+            onClick={() => movePlayer("right")}
+            className="col-start-3 row-start-2 flex items-center justify-center rounded-lg bg-zinc-800 text-2xl text-yellow-400 active:bg-yellow-400 active:text-black"
+            style={{ touchAction: "manipulation", WebkitTouchCallout: "none", userSelect: "none" }}
+            aria-label="Move right"
+            data-testid="dpad-right"
+          >
+            ▶
+          </button>
+          <button
+            type="button"
+            onClick={() => movePlayer("down")}
+            className="col-start-2 row-start-3 flex items-center justify-center rounded-lg bg-zinc-800 text-2xl text-yellow-400 active:bg-yellow-400 active:text-black"
+            style={{ touchAction: "manipulation", WebkitTouchCallout: "none", userSelect: "none" }}
+            aria-label="Move down"
+            data-testid="dpad-down"
+          >
+            ▼
+          </button>
+        </div>
+      )}
+
       <div
-        className="w-full max-w-[440px] rounded-md border border-zinc-700 bg-zinc-900 p-4"
+        className="w-full max-w-[300px] sm:max-w-[440px] rounded-md border border-zinc-700 bg-zinc-900 p-4"
         data-testid="leaderboard-panel"
       >
         <p className="mb-2 text-center text-lg font-semibold text-yellow-300">
