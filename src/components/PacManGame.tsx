@@ -108,28 +108,45 @@ export default function PacManGame() {
   >("idle");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardStatus, setLeaderboardStatus] = useState<
+    "loading" | "loaded" | "error"
+  >("loading");
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
 
   const loadLeaderboard = useCallback(async () => {
+    setLeaderboardStatus("loading");
+    setLeaderboardError(null);
+
     const { data, error } = await supabase
       .from("leaderboard")
       .select("*")
       .order("score", { ascending: false })
       .order("time_seconds", { ascending: true })
       .limit(10);
-    if (!error && data) setLeaderboard(data as LeaderboardEntry[]);
+
+    if (error) {
+      setLeaderboardStatus("error");
+      setLeaderboardError(error.message);
+      return;
+    }
+
+    setLeaderboard(data ?? []);
+    setLeaderboardStatus("loaded");
   }, []);
 
   useEffect(() => {
     gameStartRef.current = Date.now();
-  }, []);
+    queueMicrotask(() => {
+      void loadLeaderboard();
+    });
+  }, [loadLeaderboard]);
 
   useEffect(() => {
     if (state.gameOver && finalTimeSeconds === null) {
       const startedAt = gameStartRef.current ?? Date.now();
       setFinalTimeSeconds(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
-      void loadLeaderboard();
     }
-  }, [state.gameOver, finalTimeSeconds, loadLeaderboard]);
+  }, [state.gameOver, finalTimeSeconds]);
 
   const resetGame = useCallback(() => {
     gameStartRef.current = Date.now();
@@ -345,29 +362,6 @@ export default function PacManGame() {
               </form>
             )}
 
-            {leaderboard.length > 0 && (
-              <div
-                className="w-full max-w-[260px] rounded-md bg-black/40 p-3 text-left text-sm text-zinc-200"
-                data-testid="leaderboard"
-              >
-                <p className="mb-1 text-center font-semibold text-yellow-300">
-                  Leaderboard
-                </p>
-                <ol className="space-y-0.5">
-                  {leaderboard.map((entry, index) => (
-                    <li key={entry.id} className="flex justify-between gap-2">
-                      <span className="truncate">
-                        {index + 1}. {entry.name}
-                      </span>
-                      <span className="shrink-0 text-zinc-400">
-                        {entry.score} pts · {entry.time_seconds}s
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )}
-
             <button
               type="button"
               onClick={resetGame}
@@ -377,6 +371,58 @@ export default function PacManGame() {
               Play Again
             </button>
           </div>
+        )}
+      </div>
+
+      <div
+        className="w-full max-w-[440px] rounded-md border border-zinc-700 bg-zinc-900 p-4"
+        data-testid="leaderboard-panel"
+      >
+        <p className="mb-2 text-center text-lg font-semibold text-yellow-300">
+          Top 10 Leaderboard
+        </p>
+
+        {leaderboardStatus === "loading" && (
+          <p className="text-center text-sm text-zinc-400" data-testid="leaderboard-loading">
+            Loading leaderboard...
+          </p>
+        )}
+
+        {leaderboardStatus === "error" && (
+          <div className="flex flex-col items-center gap-2 text-center" data-testid="leaderboard-error">
+            <p className="text-sm text-red-400">Couldn&apos;t load the leaderboard.</p>
+            {leaderboardError && (
+              <p className="text-xs text-zinc-500">{leaderboardError}</p>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadLeaderboard()}
+              className="rounded-full bg-zinc-700 px-4 py-1 text-xs font-semibold text-white transition-colors hover:bg-zinc-600"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {leaderboardStatus === "loaded" && leaderboard.length === 0 && (
+          <p className="text-center text-sm text-zinc-400" data-testid="leaderboard-empty">
+            No scores yet — be the first!
+          </p>
+        )}
+
+        {leaderboardStatus === "loaded" && leaderboard.length > 0 && (
+          <ol className="space-y-1 text-sm text-zinc-200" data-testid="leaderboard-list">
+            {leaderboard.map((entry, index) => (
+              <li key={entry.id} className="flex justify-between gap-2">
+                <span className="truncate">
+                  {index + 1}. {entry.name}
+                </span>
+                <span className="shrink-0 text-zinc-400">
+                  {entry.score} pts · {entry.time_seconds}s
+                </span>
+              </li>
+            ))}
+          </ol>
         )}
       </div>
     </div>
