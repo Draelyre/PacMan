@@ -499,7 +499,8 @@ export default function PacManGame() {
           ref={canvasRef}
           width={COLS * CELL}
           height={ROWS * CELL}
-          className="w-full h-auto rounded-md border-4 border-blue-700"
+          className="w-full h-auto rounded-md border-4"
+          style={{ borderColor: state.wallColor }}
         />
         {state.gameOver && (
           <div
@@ -513,11 +514,6 @@ export default function PacManGame() {
             <p className="text-sm text-cyan-300" data-testid="final-stage">
               Reached Stage: {state.stage}
             </p>
-            {finalTimeSeconds !== null && (
-              <p className="text-sm text-zinc-300" data-testid="final-time">
-                Time: {finalTimeSeconds}s
-              </p>
-            )}
 
             {submitStatus === "submitted" ? (
               <p className="text-sm font-semibold text-green-400" data-testid="submit-success">
