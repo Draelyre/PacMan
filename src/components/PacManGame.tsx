@@ -24,7 +24,43 @@ const CELL = 40;
 
 const START_POSITION = { row: 1, col: 1 };
 const GHOST_START = { row: 9, col: 9 };
-const GHOST_MOVE_INTERVAL_MS = 400;
+
+// Cycles by stage so each new stage reads as visually new.
+const GHOST_COLORS = ["#ef4444", "#f97316", "#a855f7", "#22c55e", "#38bdf8"];
+
+// Difficulty is two separate, non-overlapping levers so they never ramp at
+// the same time: ghost SPEED does all of its ramping first (stages 1-3) and
+// then freezes, and ghost SEEKING only starts once speed is done (stage 3+),
+// climbing with no hard cap from there. Both still use exponential decay
+// toward a practical floor/ceiling, so each lever's climb is steep at first
+// and keeps inching up forever after, just more slowly each time.
+const BASE_GHOST_MOVE_INTERVAL_MS = 400;
+const MIN_GHOST_MOVE_INTERVAL_MS = 120;
+const SPEED_DECAY_RATE = 0.55;
+const SPEED_RAMP_END_STAGE = 3;
+
+// The ghost's speed curve asymptotically approaches, but never reaches or
+// crosses, this same floor — so the player throttles their own move rate to
+// it below, guaranteeing the ghost is never strictly faster than the player.
+const PLAYER_MOVE_INTERVAL_MS = MIN_GHOST_MOVE_INTERVAL_MS;
+
+function ghostIntervalForStage(stage: number) {
+  const rampStage = Math.min(stage, SPEED_RAMP_END_STAGE);
+  const factor = Math.pow(SPEED_DECAY_RATE, rampStage - 1);
+  return Math.round(
+    MIN_GHOST_MOVE_INTERVAL_MS + (BASE_GHOST_MOVE_INTERVAL_MS - MIN_GHOST_MOVE_INTERVAL_MS) * factor,
+  );
+}
+
+const MAX_SEEK_CHANCE = 0.85;
+const SEEK_DECAY_RATE = 0.75;
+const SEEK_START_STAGE = SPEED_RAMP_END_STAGE;
+
+function seekChanceForStage(stage: number) {
+  if (stage < SEEK_START_STAGE) return 0;
+  const factor = Math.pow(SEEK_DECAY_RATE, stage - SEEK_START_STAGE);
+  return MAX_SEEK_CHANCE * (1 - factor);
+}
 
 type Dir = "up" | "down" | "left" | "right";
 
@@ -50,6 +86,13 @@ function dotKey(row: number, col: number) {
   return `${row}-${col}`;
 }
 
+function tryConsumeMoveSlot(ref: { current: number }, intervalMs: number) {
+  const now = Date.now();
+  if (now - ref.current < intervalMs) return false;
+  ref.current = now;
+  return true;
+}
+
 function buildInitialDots() {
   const dots = new Set<string>();
   for (let row = 0; row < ROWS; row++) {
@@ -62,7 +105,14 @@ function buildInitialDots() {
   return dots;
 }
 
-function pickNextGhostMove(row: number, col: number, lastDir: Dir | null) {
+function pickNextGhostMove(
+  row: number,
+  col: number,
+  lastDir: Dir | null,
+  playerRow: number,
+  playerCol: number,
+  seekChance: number,
+) {
   const openDirs = (Object.keys(DIR_DELTA) as Dir[]).filter((dir) => {
     const { dr, dc } = DIR_DELTA[dir];
     return isOpen(row + dr, col + dc);
@@ -74,15 +124,50 @@ function pickNextGhostMove(row: number, col: number, lastDir: Dir | null) {
     if (nonReverse.length > 0) candidates = nonReverse;
   }
 
-  const dir = candidates[Math.floor(Math.random() * candidates.length)];
+  let dir: Dir;
+  if (Math.random() < seekChance) {
+    // Seek: move toward whichever open direction most closes the distance
+    // to the player, ties broken randomly so it stays slightly unpredictable.
+    let bestDirs: Dir[] = [];
+    let bestDist = Infinity;
+    for (const candidate of candidates) {
+      const { dr, dc } = DIR_DELTA[candidate];
+      const dist = Math.abs(row + dr - playerRow) + Math.abs(col + dc - playerCol);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestDirs = [candidate];
+      } else if (dist === bestDist) {
+        bestDirs.push(candidate);
+      }
+    }
+    dir = bestDirs[Math.floor(Math.random() * bestDirs.length)];
+  } else {
+    dir = candidates[Math.floor(Math.random() * candidates.length)];
+  }
+
   const { dr, dc } = DIR_DELTA[dir];
   return { row: row + dr, col: col + dc, dir };
+}
+
+function DpadArrow({ rotate = 0 }: { rotate?: number }) {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      style={{ transform: `rotate(${rotate}deg)` }}
+      aria-hidden="true"
+    >
+      <path d="M10 3 L17 16 L3 16 Z" fill="currentColor" />
+    </svg>
+  );
 }
 
 type GameState = {
   player: { row: number; col: number };
   dots: Set<string>;
   score: number;
+  stage: number;
   ghost: { row: number; col: number; dir: Dir | null };
   gameOver: boolean;
 };
@@ -92,6 +177,7 @@ function createInitialState(): GameState {
     player: START_POSITION,
     dots: buildInitialDots(),
     score: 0,
+    stage: 1,
     ghost: { ...GHOST_START, dir: null },
     gameOver: false,
   };
@@ -150,6 +236,7 @@ export default function PacManGame() {
 
   const resetGame = useCallback(() => {
     gameStartRef.current = Date.now();
+    lastPlayerMoveAtRef.current = 0;
     setFinalTimeSeconds(null);
     setPlayerName("");
     setSubmitStatus("idle");
@@ -193,11 +280,19 @@ export default function PacManGame() {
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, COLS * CELL, ROWS * CELL);
 
-    ctx.fillStyle = "#1d4ed8";
+    ctx.fillStyle = "#4c6ef5";
     for (let row = 0; row < ROWS; row++) {
       for (let col = 0; col < COLS; col++) {
         if (MAZE[row][col] === "#") {
-          ctx.fillRect(col * CELL, row * CELL, CELL, CELL);
+          const x = col * CELL;
+          const y = row * CELL;
+          if (ctx.roundRect) {
+            ctx.beginPath();
+            ctx.roundRect(x, y, CELL, CELL, 6);
+            ctx.fill();
+          } else {
+            ctx.fillRect(x, y, CELL, CELL);
+          }
         }
       }
     }
@@ -210,10 +305,11 @@ export default function PacManGame() {
       ctx.fill();
     });
 
-    // Ghost: a red body with white eyes, visually distinct from the player.
+    // Ghost: body color cycles each stage so a new stage visibly looks new;
+    // white eyes stay constant so it always reads as the same character.
     const gx = state.ghost.col * CELL + CELL / 2;
     const gy = state.ghost.row * CELL + CELL / 2;
-    ctx.fillStyle = "#ef4444";
+    ctx.fillStyle = GHOST_COLORS[(state.stage - 1) % GHOST_COLORS.length];
     ctx.beginPath();
     ctx.arc(gx, gy, CELL / 2 - 4, 0, Math.PI * 2);
     ctx.fill();
@@ -235,7 +331,11 @@ export default function PacManGame() {
     ctx.fill();
   }, [state]);
 
+  const lastPlayerMoveAtRef = useRef(0);
+
   const movePlayer = useCallback((dir: Dir) => {
+    if (!tryConsumeMoveSlot(lastPlayerMoveAtRef, PLAYER_MOVE_INTERVAL_MS)) return;
+
     setState((prev) => {
       if (prev.gameOver) return prev;
 
@@ -256,12 +356,28 @@ export default function PacManGame() {
         score += 1;
       }
 
+      if (hitGhost) {
+        return { ...prev, player: { row, col }, dots, score, gameOver: true };
+      }
+
+      if (dots.size === 0) {
+        return {
+          ...prev,
+          player: START_POSITION,
+          dots: buildInitialDots(),
+          score,
+          stage: prev.stage + 1,
+          ghost: { ...GHOST_START, dir: null },
+          gameOver: false,
+        };
+      }
+
       return {
         ...prev,
         player: { row, col },
         dots,
         score,
-        gameOver: hitGhost,
+        gameOver: false,
       };
     });
   }, []);
@@ -297,11 +413,20 @@ export default function PacManGame() {
   useEffect(() => {
     if (state.gameOver) return;
 
+    const intervalMs = ghostIntervalForStage(state.stage);
     const id = setInterval(() => {
       setState((prev) => {
         if (prev.gameOver) return prev;
 
-        const next = pickNextGhostMove(prev.ghost.row, prev.ghost.col, prev.ghost.dir);
+        const seekChance = seekChanceForStage(prev.stage);
+        const next = pickNextGhostMove(
+          prev.ghost.row,
+          prev.ghost.col,
+          prev.ghost.dir,
+          prev.player.row,
+          prev.player.col,
+          seekChance,
+        );
         const hitPlayer = next.row === prev.player.row && next.col === prev.player.col;
 
         return {
@@ -310,10 +435,10 @@ export default function PacManGame() {
           gameOver: hitPlayer,
         };
       });
-    }, GHOST_MOVE_INTERVAL_MS);
+    }, intervalMs);
 
     return () => clearInterval(id);
-  }, [state.gameOver]);
+  }, [state.gameOver, state.stage]);
 
   return (
     <div className="flex flex-col items-center gap-2 sm:gap-4">
@@ -323,9 +448,14 @@ export default function PacManGame() {
       <p className="text-sm text-zinc-400">
         {isTouchDevice ? "Use the D-pad below to move" : "Use the arrow keys to move"}
       </p>
-      <p className="text-lg font-semibold text-white sm:text-xl" data-testid="score">
-        Score: {state.score}
-      </p>
+      <div className="flex items-center gap-4">
+        <p className="text-lg font-semibold text-white sm:text-xl" data-testid="score">
+          Score: {state.score}
+        </p>
+        <p className="text-lg font-semibold text-cyan-400 sm:text-xl" data-testid="stage">
+          Stage: {state.stage}
+        </p>
+      </div>
       <div className="relative w-full max-w-[300px] sm:max-w-[440px]">
         <canvas
           ref={canvasRef}
@@ -341,6 +471,9 @@ export default function PacManGame() {
             <p className="text-3xl font-bold text-red-500">Game Over</p>
             <p className="text-xl text-white" data-testid="final-score">
               Final Score: {state.score}
+            </p>
+            <p className="text-sm text-cyan-300" data-testid="final-stage">
+              Reached Stage: {state.stage}
             </p>
             {finalTimeSeconds !== null && (
               <p className="text-sm text-zinc-300" data-testid="final-time">
@@ -409,7 +542,7 @@ export default function PacManGame() {
             aria-label="Move up"
             data-testid="dpad-up"
           >
-            ▲
+            <DpadArrow />
           </button>
           <button
             type="button"
@@ -419,7 +552,7 @@ export default function PacManGame() {
             aria-label="Move left"
             data-testid="dpad-left"
           >
-            ◀
+            <DpadArrow rotate={-90} />
           </button>
           <button
             type="button"
@@ -429,7 +562,7 @@ export default function PacManGame() {
             aria-label="Move right"
             data-testid="dpad-right"
           >
-            ▶
+            <DpadArrow rotate={90} />
           </button>
           <button
             type="button"
@@ -439,7 +572,7 @@ export default function PacManGame() {
             aria-label="Move down"
             data-testid="dpad-down"
           >
-            ▼
+            <DpadArrow rotate={180} />
           </button>
         </div>
       )}
