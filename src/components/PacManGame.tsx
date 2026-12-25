@@ -326,7 +326,7 @@ export default function PacManGame() {
                   maxLength={20}
                   placeholder="Enter your name"
                   disabled={submitStatus === "submitting"}
-                  className="rounded-md px-3 py-1 text-center text-black disabled:opacity-60"
+                  className="rounded-md border-2 border-zinc-300 bg-white px-3 py-1 text-center text-black placeholder:text-zinc-400 disabled:opacity-60"
                   data-testid="name-input"
                 />
                 <button
